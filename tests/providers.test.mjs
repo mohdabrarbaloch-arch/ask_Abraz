@@ -15,6 +15,8 @@ import {
     loadSettings,
     saveSettings,
     maskKey,
+    buildModelsRequest,
+    parseModelsResponse,
     SETTINGS_KEY
 } from "../providers.js";
 
@@ -101,11 +103,10 @@ test("buildRequest rejects custom provider without baseUrl", () => {
     );
 });
 
-test("buildSystemPrompt includes website context when provided", () => {
-    const p = buildSystemPrompt({ urlContext: { url: "https://example.com", content: "Hello world" } });
-    assert.ok(p.includes("https://example.com"));
-    assert.ok(p.includes("Hello world"));
+test("buildSystemPrompt describes the Ask ABraz persona", () => {
+    const p = buildSystemPrompt();
     assert.ok(p.includes("Ask ABraz"));
+    assert.ok(p.includes("Roman Urdu"));
 });
 
 test("toOpenAIMessages maps ai messages to assistant role", () => {
@@ -172,4 +173,51 @@ test("maskKey hides the middle of a key", () => {
     assert.equal(maskKey("sk-1234567890abcd"), "sk-1…abcd");
     assert.equal(maskKey(""), "");
     assert.equal(maskKey("short"), "•••••");
+});
+
+test("buildRequest does not double /chat/completions when baseUrl already ends with it", () => {
+    const req = buildRequest({
+        settings: { provider: "custom", model: "m", baseUrl: "https://api.example.com/v1/chat/completions" },
+        apiKey: "k",
+        userQuery: "hi"
+    });
+    assert.equal(req.url, "https://api.example.com/v1/chat/completions");
+});
+
+test("parseResponse handles array content parts", () => {
+    const text = parseResponse("openai", {
+        choices: [{ message: { content: [{ type: "text", text: "Salam " }, { type: "text", text: "jani" }] } }]
+    });
+    assert.equal(text, "Salam jani");
+});
+
+test("parseResponse handles legacy choices[0].text", () => {
+    assert.equal(parseResponse("openai", { choices: [{ text: "Legacy reply" }] }), "Legacy reply");
+});
+
+test("friendlyError explains 400 model errors and 402 credit errors", () => {
+    assert.match(friendlyError(400, "model not found"), /model/i);
+    assert.match(friendlyError(402, "insufficient credit"), /credit|balance/i);
+});
+
+test("buildModelsRequest builds Gemini and OpenAI-compatible model list requests", () => {
+    const g = buildModelsRequest({ settings: { provider: "gemini" }, apiKey: "k" });
+    assert.ok(g.url.includes("generativelanguage.googleapis.com/v1beta/models"));
+    assert.ok(g.url.includes("key=k"));
+    const o = buildModelsRequest({ settings: { provider: "groq" }, apiKey: "gsk" });
+    assert.equal(o.url, "https://api.groq.com/openai/v1/models");
+    assert.equal(o.headers.Authorization, "Bearer gsk");
+    assert.throws(() => buildModelsRequest({ settings: { provider: "groq" }, apiKey: "" }), /MISSING_KEY/);
+});
+
+test("parseModelsResponse extracts model ids for both provider kinds", () => {
+    const g = parseModelsResponse("gemini", {
+        models: [
+            { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/embedding-001", supportedGenerationMethods: ["embedContent"] }
+        ]
+    });
+    assert.deepEqual(g, ["gemini-2.5-flash"]);
+    const o = parseModelsResponse("groq", { data: [{ id: "llama-3.3-70b-versatile" }, { id: "gemma2-9b-it" }] });
+    assert.deepEqual(o, ["llama-3.3-70b-versatile", "gemma2-9b-it"]);
 });

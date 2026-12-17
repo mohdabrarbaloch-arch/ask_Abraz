@@ -1,5 +1,5 @@
 import { auth, db, googleProvider } from "./firebase-config.js";
-import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
+import { signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "firebase/auth";
 import {
     collection,
     addDoc,
@@ -29,7 +29,8 @@ import {
     parseResponse,
     friendlyError,
     loadSettings,
-    saveSettings
+    saveSettings,
+    maskKey
 } from "./providers.js";
 
 // ========== STATE ==========
@@ -132,6 +133,40 @@ function closeSettings() {
 }
 
 // ========== WEB READER ==========
+// Try our own serverless proxy first (no CORS limits), then public fallbacks.
+async function fetchReadable(url) {
+    const attempts = [
+        async () => {
+            const r = await fetch(`/api/read?url=${encodeURIComponent(url)}`);
+            if (!r.ok) throw new Error(`proxy ${r.status}`);
+            const data = await r.json();
+            return { title: data.title || "", text: data.text || "" };
+        },
+        async () => {
+            const r = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`);
+            if (!r.ok) throw new Error(`allorigins ${r.status}`);
+            return extractReadableText(await r.text(), 12000);
+        },
+        async () => {
+            const r = await fetch(`https://r.jina.ai/${url}`);
+            if (!r.ok) throw new Error(`jina ${r.status}`);
+            const raw = await r.text();
+            const titleMatch = raw.match(/^Title:\s*(.+)$/m);
+            return { title: titleMatch ? titleMatch[1].trim() : "", text: raw.slice(0, 12000) };
+        }
+    ];
+    let lastError;
+    for (const attempt of attempts) {
+        try {
+            const result = await attempt();
+            if (result.text && result.text.trim().length >= 60) return result;
+        } catch (err) {
+            lastError = err;
+        }
+    }
+    throw lastError || new Error("Fetch failed");
+}
+
 async function fetchWebsiteContent(rawUrl) {
     const loadBtn = document.getElementById("load-url-btn");
     const url = normalizeUrl(rawUrl);
@@ -145,13 +180,8 @@ async function fetchWebsiteContent(rawUrl) {
     updateUrlStatus("Fetch ho raha hai...", "loading");
 
     try {
-        const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`;
-        const response = await fetch(proxyUrl);
-        if (!response.ok) throw new Error("Fetch failed");
-
-        const html = await response.text();
-        const { title, text } = extractReadableText(html, 8000);
-        if (text.length < 100) throw new Error("No content found");
+        const { title, text } = await fetchReadable(url);
+        if (!text || text.length < 60) throw new Error("No content found");
 
         const host = new URL(url).hostname;
         const siteTitle = title || host;
@@ -337,13 +367,35 @@ function showToast(message) {
 }
 
 // ========== AUTH ==========
+function authErrorMessage(error) {
+    const code = error?.code || "";
+    if (code === "auth/popup-blocked") return "Popup block ho gaya — redirect se sign in kar rahe hain...";
+    if (code === "auth/popup-closed-by-user") return "Sign in cancel ho gaya.";
+    if (code === "auth/unauthorized-domain") return "Ye domain Firebase me authorized nahi. Firebase Console → Authentication → Settings → Authorized domains me ask-abraz.vercel.app add karein.";
+    if (code === "auth/operation-not-allowed") return "Google sign-in Firebase Console me enable nahi hai. Authentication → Sign-in method → Google → Enable.";
+    if (code === "auth/invalid-api-key" || code === "auth/api-key-not-valid.-please-pass-a-valid-api-key.") return "Firebase API key galat hai — firebase-config.js check karein.";
+    if (code === "auth/network-request-failed") return "Network error — internet check karein.";
+    return "Sign in failed: " + (error?.message || "unknown error");
+}
+
 async function signInWithGoogle() {
     try {
         const result = await signInWithPopup(auth, googleProvider);
         showToast(`Welcome, ${result.user.displayName}!`);
     } catch (error) {
         console.error("Sign in error:", error);
-        showToast("Sign in failed. Please try again.");
+        const code = error?.code || "";
+        if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment" || code === "auth/cancelled-popup-request") {
+            try {
+                await signInWithRedirect(auth, googleProvider);
+                return;
+            } catch (redirectError) {
+                console.error("Redirect sign in error:", redirectError);
+                showToast(authErrorMessage(redirectError));
+                return;
+            }
+        }
+        showToast(authErrorMessage(error));
     }
 }
 
@@ -770,6 +822,15 @@ document.addEventListener("DOMContentLoaded", () => {
     updateThemeIcon(isDark);
     initVoiceInput();
     applySettingsToUI();
+
+    getRedirectResult(auth)
+        .then((result) => {
+            if (result?.user) showToast(`Welcome, ${result.user.displayName}!`);
+        })
+        .catch((error) => {
+            console.error("Redirect result error:", error);
+            showToast(authErrorMessage(error));
+        });
 
     onAuthStateChanged(auth, (user) => {
         currentUser = user;

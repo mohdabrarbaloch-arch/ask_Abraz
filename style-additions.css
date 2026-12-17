@@ -1,0 +1,72 @@
+/* Appended enhancements for Ask ABraz */
+
+.conversation-item {
+    position: relative;
+}
+
+.conversation-item .conv-delete {
+    background: transparent;
+    border: none;
+    color: inherit;
+    opacity: 0;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.conversation-item:hover .conv-delete,
+.conversation-item.active .conv-delete {
+    opacity: 0.7;
+}
+
+.conversation-item .conv-delete:hover {
+    opacity: 1;
+    background: rgba(239, 68, 68, 0.2);
+    color: #ef4444;
+}
+
+.list-empty {
+    text-align: center;
+    padding: 20px;
+    color: var(--text-light);
+    font-size: 13px;
+}
+
+.list-empty.error {
+    color: #ef4444;
+}
+
+.md-heading {
+    margin-bottom: 6px;
+}
+
+.message .content p {
+    margin-bottom: 8px;
+}
+
+.message .content p:last-child {
+    margin-bottom: 0;
+}
+
+.message .content code {
+    background: rgba(0, 0, 0, 0.06);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 0.9em;
+}
+
+body.dark-mode .message .content code {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+#send-btn:disabled,
+#user-input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+#send-btn:disabled:hover {
+    transform: none;
+}

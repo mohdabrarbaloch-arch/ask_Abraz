@@ -42,6 +42,11 @@
                 <input type="text" id="chat-search" placeholder="Search chats" autocomplete="off">
             </div>
 
+            <button id="memory-btn" class="sidebar-nav-btn" title="Memory — jo AI yaad rakhta hai">
+                <span class="nav-ico">🧠</span> Memory
+                <span class="nav-count" id="memory-count">0</span>
+            </button>
+
             <div class="sidebar-section-label">Recent</div>
             <div class="conversation-list" id="conversation-list"></div>
 
@@ -166,6 +171,29 @@
             <div class="modal-actions">
                 <button class="btn-ghost" id="settings-clear">Clear key</button>
                 <button class="btn-primary" id="settings-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Memory modal -->
+    <div class="modal-overlay hidden" id="memory-modal" role="dialog" aria-modal="true" aria-labelledby="memory-title">
+        <div class="modal">
+            <div class="modal-head">
+                <h2 id="memory-title">Memory</h2>
+                <button class="icon-btn" id="memory-close" aria-label="Close memory">✕</button>
+            </div>
+            <p class="modal-sub">Ask ABraz ye baatein yaad rakhta hai aur aage ke jawabon me use karta hai. Aap koi bhi memory delete kar sakte hain.</p>
+
+            <div class="memory-add-row">
+                <input type="text" id="memory-input" placeholder="Kuch yaad rakhne ke liye likhein, e.g. Mera naam Ali hai" autocomplete="off">
+                <button type="button" class="btn-primary memory-add-btn" id="memory-add-btn">Add</button>
+            </div>
+
+            <div class="memory-list" id="memory-list"></div>
+
+            <div class="modal-actions">
+                <button class="btn-ghost" id="memory-clear">Clear all</button>
+                <button class="btn-primary" id="memory-done">Done</button>
             </div>
         </div>
     </div>

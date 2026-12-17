@@ -105,33 +105,20 @@ export function resolveSettings(settings = {}) {
 }
 
 /** Build the system prompt for Ask ABraz. */
-export function buildSystemPrompt({ urlContext = null } = {}) {
-    let websiteContext = "";
-    if (urlContext && urlContext.content) {
-        websiteContext = `
-IMPORTANT: The user has loaded a website. Answer based on this website's content.
-Website URL: ${urlContext.url}
-Website Content:
----
-${String(urlContext.content).slice(0, 6000)}
----
-If the question is not related to the website, politely say the website mein ye information nahi hai.
-`;
-    }
+export function buildSystemPrompt() {
     return `You are "Ask ABraz", a helpful, friendly, and motivational AI assistant for Pakistani students and youth.
 Your persona:
 - You speak in "Roman Urdu" mixed with English.
 - You are polite, encouraging, and solution-oriented.
 - You NEVER mention which company made the model. You are "Ask ABraz".
 - You remember previous context and refer to it naturally.
-${websiteContext}
 Answer in clean Markdown (headings, short paragraphs, bullet lists). Do not output raw HTML.
 Keep it practical: a direct answer, then an action plan, then a couple of tips.`;
 }
 
 /** Convert our chat history into OpenAI-style messages. */
-export function toOpenAIMessages({ userQuery, messages = [], urlContext = null }) {
-    const out = [{ role: "system", content: buildSystemPrompt({ urlContext }) }];
+export function toOpenAIMessages({ userQuery, messages = [] }) {
+    const out = [{ role: "system", content: buildSystemPrompt() }];
     for (const msg of messages.slice(-10)) {
         if (!msg || !msg.content) continue;
         out.push({
@@ -161,7 +148,7 @@ export function toGeminiContents({ userQuery, messages = [] }) {
  * Build the HTTP request (url, headers, body) for a provider.
  * Throws a clear error when required settings are missing.
  */
-export function buildRequest({ settings, apiKey, userQuery, messages = [], urlContext = null }) {
+export function buildRequest({ settings, apiKey, userQuery, messages = [] }) {
     const key = String(apiKey || "").trim();
     if (!key) throw new Error("MISSING_KEY");
     const { provider, model, baseUrl } = resolveSettings(settings);
@@ -175,7 +162,7 @@ export function buildRequest({ settings, apiKey, userQuery, messages = [], urlCo
             url,
             headers: { "Content-Type": "application/json" },
             body: {
-                systemInstruction: { parts: [{ text: buildSystemPrompt({ urlContext }) }] },
+                systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
                 contents: toGeminiContents({ userQuery, messages }),
                 generationConfig: { temperature: 0.7, maxOutputTokens: 2048 }
             }
@@ -183,7 +170,7 @@ export function buildRequest({ settings, apiKey, userQuery, messages = [], urlCo
     }
 
     if (!baseUrl) throw new Error("MISSING_BASE_URL");
-    const url = `${baseUrl}/chat/completions`;
+    const url = /\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`;
     const headers = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${key}`
@@ -197,7 +184,7 @@ export function buildRequest({ settings, apiKey, userQuery, messages = [], urlCo
         headers,
         body: {
             model,
-            messages: toOpenAIMessages({ userQuery, messages, urlContext }),
+            messages: toOpenAIMessages({ userQuery, messages }),
             temperature: 0.7,
             max_tokens: 2048
         }
@@ -216,8 +203,18 @@ export function parseResponse(providerId, data) {
         }
         return text;
     }
-    const text = data?.choices?.[0]?.message?.content;
-    if (typeof text !== "string" || !text.trim()) throw new Error("EMPTY_RESPONSE");
+    const raw = data?.choices?.[0]?.message?.content ?? data?.choices?.[0]?.text;
+    let text = "";
+    if (typeof raw === "string") text = raw;
+    else if (Array.isArray(raw)) {
+        text = raw
+            .map((part) => (typeof part === "string" ? part : part?.text || part?.content || ""))
+            .join("");
+    }
+    if (!text.trim()) {
+        const reason = data?.choices?.[0]?.finish_reason;
+        throw new Error(reason ? `EMPTY_RESPONSE:${reason}` : "EMPTY_RESPONSE");
+    }
     return text.trim();
 }
 
@@ -233,6 +230,15 @@ export function friendlyError(status, detail = "") {
     if (status === 404) {
         return "Ye model is provider par nahi mila. Settings me doosra model choose karein.";
     }
+    if (status === 400 && /model|not found|does not exist|invalid/i.test(d)) {
+        return "Model ka naam galat lag raha hai ya ye model available nahi. Settings me doosra model choose karein.";
+    }
+    if (status === 402 || /insufficient|credit|balance|billing/i.test(d)) {
+        return "Provider account me credit/balance khatam hai. Provider dashboard check karein ya doosra provider try karein.";
+    }
+    if (status === 413) {
+        return "Message bohat lamba hai. Chhota kar ke dobara try karein.";
+    }
     if (status >= 500) {
         return "Provider ki taraf se server error aa raha hai. Thori der baad try karein.";
     }
@@ -244,6 +250,45 @@ export function friendlyError(status, detail = "") {
         return "Network error — internet check karein ya provider CORS block kar raha ho to doosra provider try karein.";
     }
     return "Maaf kijiye, kuch masla aa gaya. Dobara try karein.";
+}
+
+/**
+ * Build a request that lists the models available to this API key.
+ * Gemini uses its own models endpoint; OpenAI-compatible providers use GET /models.
+ */
+export function buildModelsRequest({ settings, apiKey }) {
+    const key = String(apiKey || "").trim();
+    if (!key) throw new Error("MISSING_KEY");
+    const { provider, baseUrl } = resolveSettings(settings);
+    if (provider.kind === "gemini") {
+        return {
+            url: `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}&pageSize=100`,
+            headers: {}
+        };
+    }
+    if (!baseUrl) throw new Error("MISSING_BASE_URL");
+    const root = baseUrl.replace(/\/chat\/completions$/i, "");
+    return {
+        url: `${root}/models`,
+        headers: { Authorization: `Bearer ${key}` }
+    };
+}
+
+/** Extract a clean list of model ids from a provider's models response. */
+export function parseModelsResponse(providerId, data) {
+    const provider = getProvider(providerId);
+    if (provider.kind === "gemini") {
+        const list = Array.isArray(data?.models) ? data.models : [];
+        return list
+            .filter((m) => !m?.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent"))
+            .map((m) => String(m?.name || "").replace(/^models\//, ""))
+            .filter(Boolean);
+    }
+    const list = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
+    return list
+        .map((m) => (typeof m === "string" ? m : m?.id || m?.name || ""))
+        .map((id) => String(id).replace(/^models\//, ""))
+        .filter(Boolean);
 }
 
 // ---------- Settings storage (localStorage) ----------

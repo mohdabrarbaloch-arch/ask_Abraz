@@ -104,9 +104,9 @@ export function resolveSettings(settings = {}) {
     return { provider, model, baseUrl };
 }
 
-/** Build the system prompt for Ask ABraz. */
-export function buildSystemPrompt() {
-    return `You are "Ask ABraz", a helpful, friendly, and motivational AI assistant for Pakistani students and youth.
+/** Build the system prompt for Ask ABraz, optionally including saved memories. */
+export function buildSystemPrompt(memories = []) {
+    const base = `You are "Ask ABraz", a helpful, friendly, and motivational AI assistant for Pakistani students and youth.
 Your persona:
 - You speak in "Roman Urdu" mixed with English.
 - You are polite, encouraging, and solution-oriented.
@@ -114,11 +114,20 @@ Your persona:
 - You remember previous context and refer to it naturally.
 Answer in clean Markdown (headings, short paragraphs, bullet lists). Do not output raw HTML.
 Keep it practical: a direct answer, then an action plan, then a couple of tips.`;
+    const list = (Array.isArray(memories) ? memories : [])
+        .map((m) => (typeof m === "string" ? m : m?.text))
+        .map((t) => String(t ?? "").replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .slice(0, 50);
+    if (list.length === 0) return base;
+    return `${base}\n\nThings you remember about this user (use them naturally when relevant, do not repeat them mechanically):\n${list
+        .map((t) => `- ${t}`)
+        .join("\n")}`;
 }
 
 /** Convert our chat history into OpenAI-style messages. */
-export function toOpenAIMessages({ userQuery, messages = [] }) {
-    const out = [{ role: "system", content: buildSystemPrompt() }];
+export function toOpenAIMessages({ userQuery, messages = [], memories = [] }) {
+    const out = [{ role: "system", content: buildSystemPrompt(memories) }];
     for (const msg of messages.slice(-10)) {
         if (!msg || !msg.content) continue;
         out.push({
@@ -148,7 +157,7 @@ export function toGeminiContents({ userQuery, messages = [] }) {
  * Build the HTTP request (url, headers, body) for a provider.
  * Throws a clear error when required settings are missing.
  */
-export function buildRequest({ settings, apiKey, userQuery, messages = [] }) {
+export function buildRequest({ settings, apiKey, userQuery, messages = [], memories = [] }) {
     const key = String(apiKey || "").trim();
     if (!key) throw new Error("MISSING_KEY");
     const { provider, model, baseUrl } = resolveSettings(settings);
@@ -162,7 +171,7 @@ export function buildRequest({ settings, apiKey, userQuery, messages = [] }) {
             url,
             headers: { "Content-Type": "application/json" },
             body: {
-                systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
+                systemInstruction: { parts: [{ text: buildSystemPrompt(memories) }] },
                 contents: toGeminiContents({ userQuery, messages }),
                 generationConfig: { temperature: 0.7, maxOutputTokens: 2048 }
             }
@@ -184,7 +193,7 @@ export function buildRequest({ settings, apiKey, userQuery, messages = [] }) {
         headers,
         body: {
             model,
-            messages: toOpenAIMessages({ userQuery, messages }),
+            messages: toOpenAIMessages({ userQuery, messages, memories }),
             temperature: 0.7,
             max_tokens: 2048
         }

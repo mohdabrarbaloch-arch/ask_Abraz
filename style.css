@@ -151,9 +151,6 @@ input, textarea, select { font-family: inherit; }
     padding-top: 8px;
     display: flex; flex-direction: column; gap: 4px;
 }
-.sidebar-footer-row { display: flex; align-items: center; gap: 4px; }
-.sidebar-footer-row .spacer { flex: 1; }
-
 .user-info { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 999px; }
 .user-info:hover { background: var(--bg-hover); }
 .user-avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }

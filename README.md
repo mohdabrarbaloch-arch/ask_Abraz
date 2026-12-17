@@ -8,9 +8,8 @@ A Gemini-style AI assistant for Pakistani students and youth, speaking Roman Urd
 ## Features
 
 - **Gemini-style UI** — collapsible sidebar, centered chat column, rounded composer, light/dark themes, mobile-first.
-- **BYOK multi-provider** — Settings ⚙️ → choose provider, paste key, pick model. Key saved in `localStorage` only; requests go straight from your browser to the provider.
+- **BYOK multi-provider** — Settings ⚙️ → choose provider, paste key, pick model (or fetch the live model list from the provider). Key saved in `localStorage` only; requests go straight from your browser to the provider.
 - **Chat history** — Google sign-in + Firestore sync, or local storage for guests. Search, open, delete chats.
-- **Web Reader** — load any URL and ask questions about its content.
 - **Voice input** (Web Speech API) and **text-to-speech**.
 - **Markdown rendering** — safe subset, all HTML escaped (XSS-safe).
 - **Export chat** as Markdown.

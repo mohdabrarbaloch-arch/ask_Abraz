@@ -15,8 +15,7 @@ import {
 import {
     escapeHtml,
     renderMarkdown,
-    titleFromMessages,
-    exportChatMarkdown
+    titleFromMessages
 } from "./utils.js";
 import {
     PROVIDERS,
@@ -188,17 +187,6 @@ function loadTheme() {
         return true;
     }
     return false;
-}
-
-function toggleTheme() {
-    const isDark = document.body.classList.toggle("dark-mode");
-    localStorage.setItem(THEME_KEY, isDark ? "dark" : "light");
-    updateThemeIcon(isDark);
-}
-
-function updateThemeIcon(isDark) {
-    const btn = document.getElementById("theme-toggle");
-    if (btn) btn.textContent = isDark ? "☀️" : "🌙";
 }
 
 // ========== VOICE INPUT ==========
@@ -722,27 +710,9 @@ function autoResizeInput() {
     input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
 }
 
-// ========== EXPORT ==========
-function exportCurrentChat() {
-    if (chatMessages.length === 0) {
-        showToast("Nothing to export yet");
-        return;
-    }
-    const md = exportChatMarkdown(chatMessages, titleFromMessages(chatMessages));
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `ask-abraz-${Date.now()}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("Chat exported");
-}
-
 // ========== INIT ==========
 document.addEventListener("DOMContentLoaded", () => {
-    const isDark = loadTheme();
-    updateThemeIcon(isDark);
+    loadTheme();
     initVoiceInput();
     applySettingsToUI();
 
@@ -782,26 +752,18 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     input.addEventListener("input", autoResizeInput);
 
-    document.getElementById("theme-toggle")?.addEventListener("click", toggleTheme);
     document.getElementById("google-signin-btn")?.addEventListener("click", signInWithGoogle);
     document.getElementById("logout-btn")?.addEventListener("click", logOut);
     document.getElementById("new-chat-btn")?.addEventListener("click", startNewChat);
     document.getElementById("menu-toggle")?.addEventListener("click", toggleSidebar);
     document.getElementById("sidebar-close")?.addEventListener("click", closeSidebar);
     document.getElementById("sidebar-overlay")?.addEventListener("click", closeSidebar);
-    document.getElementById("export-chat-btn")?.addEventListener("click", exportCurrentChat);
-
-    document.getElementById("clear-chat-btn")?.addEventListener("click", () => {
-        if (confirm("Clear this chat?")) startNewChat();
-    });
-
     document.getElementById("voice-btn")?.addEventListener("click", () => {
         isRecording ? stopRecording() : startRecording();
     });
 
     document.getElementById("chat-search")?.addEventListener("input", renderConversationList);
 
-    document.getElementById("settings-btn")?.addEventListener("click", openSettings);
     document.getElementById("model-pill")?.addEventListener("click", openSettings);
     document.getElementById("settings-close")?.addEventListener("click", closeSettings);
     document.getElementById("settings-modal")?.addEventListener("click", (e) => {

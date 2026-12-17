@@ -372,13 +372,16 @@ function showToast(message) {
 // ========== AUTH ==========
 function authErrorMessage(error) {
     const code = error?.code || "";
+    const host = window.location.hostname;
     if (code === "auth/popup-blocked") return "Popup block ho gaya — redirect se sign in kar rahe hain...";
     if (code === "auth/popup-closed-by-user") return "Sign in cancel ho gaya.";
-    if (code === "auth/unauthorized-domain") return "Ye domain Firebase me authorized nahi. Firebase Console → Authentication → Settings → Authorized domains me ask-abraz.vercel.app add karein.";
+    if (code === "auth/unauthorized-domain") return `Ye domain (${host}) Firebase Authorized domains me nahi hai. Firebase Console → Authentication → Settings → Authorized domains me add karein: ${host}`;
     if (code === "auth/operation-not-allowed") return "Google sign-in Firebase Console me enable nahi hai. Authentication → Sign-in method → Google → Enable.";
     if (code === "auth/invalid-api-key" || code === "auth/api-key-not-valid.-please-pass-a-valid-api-key.") return "Firebase API key galat hai — firebase-config.js check karein.";
     if (code === "auth/network-request-failed") return "Network error — internet check karein.";
-    return "Sign in failed: " + (error?.message || "unknown error");
+    if (code === "auth/web-storage-unsupported") return "Browser me storage/cookies block hain — cookies allow karein ya doosra browser use karein.";
+    if (code === "auth/internal-error") return "Firebase internal error — thodi der baad dobara try karein.";
+    return `Sign in failed (${code || "unknown"}): ` + (error?.message || "unknown error");
 }
 
 async function signInWithGoogle() {
@@ -386,9 +389,14 @@ async function signInWithGoogle() {
         const result = await signInWithPopup(auth, googleProvider);
         showToast(`Welcome, ${result.user.displayName}!`);
     } catch (error) {
-        console.error("Sign in error:", error);
+        console.error("Google sign-in failed", error?.code, error?.message, window.location.hostname);
         const code = error?.code || "";
-        if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment" || code === "auth/cancelled-popup-request") {
+        if (
+            code === "auth/popup-blocked" ||
+            code === "auth/web-storage-unsupported" ||
+            code === "auth/operation-not-supported-in-this-environment" ||
+            code === "auth/cancelled-popup-request"
+        ) {
             try {
                 await signInWithRedirect(auth, googleProvider);
                 return;

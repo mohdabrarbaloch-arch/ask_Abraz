@@ -1,4 +1,3 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { auth, db, googleProvider } from "./firebase-config.js";
 import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 import {
@@ -19,54 +18,117 @@ import {
     normalizeUrl,
     extractReadableText,
     titleFromMessages,
-    buildPrompt,
-    exportChatMarkdown,
-    formatTime
+    exportChatMarkdown
 } from "./utils.js";
+import {
+    PROVIDERS,
+    PROVIDER_IDS,
+    getProvider,
+    resolveSettings,
+    buildRequest,
+    parseResponse,
+    friendlyError,
+    loadSettings,
+    saveSettings
+} from "./providers.js";
 
-// ========== GEMINI API SETUP ==========
-// The key comes from the environment only. Never hardcode secrets in source.
-const API_KEY = (import.meta?.env?.VITE_API_KEY || "").trim();
-const MODEL_NAME = (import.meta?.env?.VITE_MODEL || "gemini-2.5-flash").trim();
-
-let genAI = null;
-let model = null;
-if (API_KEY) {
-    try {
-        genAI = new GoogleGenerativeAI(API_KEY);
-        model = genAI.getGenerativeModel({ model: MODEL_NAME });
-    } catch (e) {
-        console.error("Failed to initialize Gemini:", e);
-    }
-}
-
-// ========== GLOBAL STATE ==========
+// ========== STATE ==========
 let currentUser = null;
 let currentChatId = null;
 let chatMessages = [];
-let urlContext = null; // { url, content, title, theme }
+let urlContext = null; // { url, content, title }
 let isSending = false;
-let lastUserQuery = null;
+let settings = loadSettings(localStorage);
 
 const THEME_KEY = "ask_abraz_theme";
 const LOCAL_CHAT_KEY = "ask_abraz_local_chat";
-const LOCAL_CHATS_KEY = "ask_abraz_local_chats";
 
-// ========== SIDEBAR TABS ==========
-function initSidebarTabs() {
-    document.querySelectorAll(".sidebar-tab").forEach((tab) => {
-        tab.addEventListener("click", () => switchSidebarTab(tab.dataset.tab));
-    });
+// ========== SETTINGS / BYOK ==========
+function applySettingsToUI() {
+    const { provider, model } = resolveSettings(settings);
+    const label = document.getElementById("model-label");
+    const dot = document.getElementById("model-dot");
+    if (label) label.textContent = settings.apiKey ? `${provider.label} · ${model}` : "Set API key";
+    if (dot) dot.classList.toggle("off", !settings.apiKey);
 }
 
-function switchSidebarTab(tabName) {
-    document.querySelectorAll(".sidebar-tab").forEach((t) => {
-        t.classList.toggle("active", t.dataset.tab === tabName);
-    });
-    document.querySelectorAll(".tab-content").forEach((c) => c.classList.remove("active"));
-    document
-        .getElementById(tabName === "chats" ? "chats-content" : "webreader-content")
-        ?.classList.add("active");
+function openSettings() {
+    const modal = document.getElementById("settings-modal");
+    const providerSelect = document.getElementById("provider-select");
+    const keyInput = document.getElementById("api-key-input");
+    const modelSelect = document.getElementById("model-select");
+    const modelCustom = document.getElementById("model-custom");
+    const baseUrlField = document.getElementById("base-url-field");
+    const baseUrlInput = document.getElementById("base-url-input");
+
+    providerSelect.innerHTML = PROVIDER_IDS.map(
+        (id) => `<option value="${id}">${escapeHtml(PROVIDERS[id].label)}</option>`
+    ).join("");
+    providerSelect.value = settings.provider;
+    keyInput.value = settings.apiKey;
+    baseUrlInput.value = settings.baseUrl || "";
+
+    const syncProviderFields = () => {
+        const p = getProvider(providerSelect.value);
+        document.getElementById("provider-hint").textContent = p.hint || "";
+        const linkHint = document.getElementById("key-link-hint");
+        linkHint.innerHTML = p.keyUrl
+            ? `Key yahan se lein: <a href="${escapeHtml(p.keyUrl)}" target="_blank" rel="noopener">${escapeHtml(p.keyUrl.replace(/^https?:\/\//, ""))}</a>`
+            : "";
+        baseUrlField.classList.toggle("hidden", p.id !== "custom");
+
+        const models = p.models || [];
+        if (models.length > 0) {
+            modelSelect.classList.remove("hidden");
+            modelCustom.classList.add("hidden");
+            modelSelect.innerHTML = models
+                .map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`)
+                .join("");
+            const current = settings.model && models.includes(settings.model) ? settings.model : p.defaultModel;
+            modelSelect.value = current;
+        } else {
+            modelSelect.classList.add("hidden");
+            modelCustom.classList.remove("hidden");
+            modelCustom.value = settings.model || "";
+        }
+    };
+
+    providerSelect.onchange = syncProviderFields;
+    syncProviderFields();
+
+    document.getElementById("toggle-key-visibility").onclick = () => {
+        const isPassword = keyInput.type === "password";
+        keyInput.type = isPassword ? "text" : "password";
+        document.getElementById("toggle-key-visibility").textContent = isPassword ? "Hide" : "Show";
+    };
+
+    document.getElementById("settings-save").onclick = () => {
+        const p = getProvider(providerSelect.value);
+        const model = p.models?.length ? modelSelect.value : modelCustom.value.trim();
+        settings = saveSettings(localStorage, {
+            provider: providerSelect.value,
+            model,
+            apiKey: keyInput.value.trim(),
+            baseUrl: baseUrlInput.value.trim()
+        });
+        applySettingsToUI();
+        closeSettings();
+        showToast(settings.apiKey ? "Settings saved" : "Settings saved — key khali hai");
+    };
+
+    document.getElementById("settings-clear").onclick = () => {
+        settings = saveSettings(localStorage, { provider: providerSelect.value, model: "", apiKey: "", baseUrl: "" });
+        keyInput.value = "";
+        applySettingsToUI();
+        showToast("API key hata di gayi");
+    };
+
+    modal.classList.remove("hidden");
+    keyInput.focus();
+}
+
+function closeSettings() {
+    document.getElementById("settings-modal").classList.add("hidden");
 }
 
 // ========== WEB READER ==========
@@ -117,7 +179,7 @@ async function fetchWebsiteContent(rawUrl) {
                 Is website ke baray mein kuch bhi pucho.</p>
             </div>`;
         wrContainer.appendChild(welcome);
-
+        closeSidebar();
         return text;
     } catch (error) {
         console.error("Fetch error:", error);
@@ -195,6 +257,7 @@ function initVoiceInput() {
     recognition.lang = "ur-PK";
     recognition.onresult = (e) => {
         document.getElementById("user-input").value = e.results[0][0].transcript;
+        autoResizeInput();
         stopRecording();
     };
     recognition.onerror = () => stopRecording();
@@ -340,6 +403,8 @@ async function saveConversation() {
     }
 }
 
+let cachedConversations = [];
+
 async function loadConversationList() {
     if (!currentUser) return;
     const list = document.getElementById("conversation-list");
@@ -349,29 +414,46 @@ async function loadConversationList() {
         const q = query(
             collection(db, "users", currentUser.uid, "chats"),
             orderBy("updatedAt", "desc"),
-            limit(20)
+            limit(30)
         );
         const snapshot = await getDocs(q);
-        list.innerHTML = "";
-        if (snapshot.empty) {
-            list.innerHTML = '<div class="list-empty">No conversations yet</div>';
-            return;
-        }
+        cachedConversations = [];
         snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            list.appendChild(buildConversationItem(docSnap.id, data.title || "Chat", () => {
-                loadConversation(docSnap.id, data);
-            }, async () => {
-                await deleteDoc(doc(db, "users", currentUser.uid, "chats", docSnap.id));
-                if (currentChatId === docSnap.id) startNewChat();
-                loadConversationList();
-                showToast("Chat deleted");
-            }));
+            cachedConversations.push({ id: docSnap.id, ...docSnap.data() });
         });
+        renderConversationList();
     } catch (error) {
         console.error("Error loading conversations:", error);
         list.innerHTML = '<div class="list-empty error">Error loading</div>';
     }
+}
+
+function renderConversationList() {
+    const list = document.getElementById("conversation-list");
+    const term = (document.getElementById("chat-search")?.value || "").toLowerCase().trim();
+    list.innerHTML = "";
+    const items = cachedConversations.filter(
+        (c) => !term || String(c.title || "Chat").toLowerCase().includes(term)
+    );
+    if (items.length === 0) {
+        list.innerHTML = `<div class="list-empty">${term ? "Koi chat nahi mili" : "No conversations yet"}</div>`;
+        return;
+    }
+    items.forEach((data) => {
+        list.appendChild(
+            buildConversationItem(
+                data.id,
+                data.title || "Chat",
+                () => loadConversation(data.id, data),
+                async () => {
+                    await deleteDoc(doc(db, "users", currentUser.uid, "chats", data.id));
+                    if (currentChatId === data.id) startNewChat();
+                    loadConversationList();
+                    showToast("Chat deleted");
+                }
+            )
+        );
+    });
 }
 
 function buildConversationItem(id, title, onOpen, onDelete) {
@@ -407,7 +489,7 @@ async function loadConversation(chatId, data) {
 
     const container = document.getElementById("chat-container");
     container.innerHTML = "";
-    addWelcomeMessage();
+    container.appendChild(buildChatInner());
     chatMessages.forEach((msg) => renderMessage(msg.content, msg.type));
 
     document.querySelectorAll(".conversation-item").forEach((el) => {
@@ -419,10 +501,9 @@ async function loadConversation(chatId, data) {
 function startNewChat() {
     currentChatId = null;
     chatMessages = [];
-    lastUserQuery = null;
     const container = document.getElementById("chat-container");
     container.innerHTML = "";
-    addWelcomeMessage();
+    container.appendChild(buildWelcome());
     document.querySelectorAll(".conversation-item").forEach((el) => el.classList.remove("active"));
     closeSidebar();
     showToast("New chat started!");
@@ -445,8 +526,13 @@ function loadLocalChat() {
 
 // ========== SIDEBAR ==========
 function toggleSidebar() {
-    document.getElementById("sidebar").classList.toggle("open");
-    document.getElementById("sidebar-overlay").classList.toggle("show");
+    const sidebar = document.getElementById("sidebar");
+    if (window.innerWidth <= 860) {
+        sidebar.classList.toggle("open");
+        document.getElementById("sidebar-overlay").classList.toggle("show");
+    } else {
+        sidebar.classList.toggle("collapsed");
+    }
 }
 
 function closeSidebar() {
@@ -455,36 +541,63 @@ function closeSidebar() {
 }
 
 // ========== UI HELPERS ==========
-function addWelcomeMessage() {
-    const container = document.getElementById("chat-container");
-    const div = document.createElement("div");
-    div.className = "message system-message welcome-msg";
-    div.innerHTML = `
-        <div class="avatar">🧠</div>
-        <div class="content">
-            <p>Assalam o Alaikum Jan 👋<br>
-                Main hoon <strong>Ask ABraz 🧠</strong>, 'Har Maslay Ka Hal' AI.<br>
-                Bas apna masla likho… main solution de deta hun ⭐</p>
+function buildWelcome() {
+    const wrap = document.createElement("div");
+    wrap.className = "welcome";
+    wrap.id = "welcome";
+    wrap.innerHTML = `
+        <h2>Assalam o Alaikum, <span class="grad">kya madad karun?</span></h2>
+        <p>Main hoon Ask ABraz — coding, padhai, career ya kisi bhi maslay ka hal. Apni API key Settings me daalein aur shuru karein.</p>
+        <div class="suggestion-grid" id="quick-suggestions">
+            <button class="suggestion-card" data-query="Coding mein masla hai — ek bug debug karne mein madad karo">
+                <strong>💻 Coding help</strong><span>Bug debug karo ya code samjhao</span>
+            </button>
+            <button class="suggestion-card" data-query="Career advice chahiye — Pakistan mein tech job kaise shuru karun?">
+                <strong>🎯 Career advice</strong><span>Tech career ka roadmap banao</span>
+            </button>
+            <button class="suggestion-card" data-query="Study tips batao — exams ki tayari behtar kaise karun?">
+                <strong>📚 Study tips</strong><span>Exam prep ka plan banao</span>
+            </button>
+            <button class="suggestion-card" data-query="Motivation chahiye — aaj ka din productive kaise banau?">
+                <strong>🔥 Motivation</strong><span>Aaj ka din productive banao</span>
+            </button>
         </div>`;
-    container.appendChild(div);
+    return wrap;
+}
+
+function buildChatInner() {
+    const inner = document.createElement("div");
+    inner.className = "chat-inner";
+    inner.id = "chat-inner";
+    return inner;
+}
+
+function getMessageContainer() {
+    if (urlContext !== null) return document.getElementById("wr-chat-container");
+    let inner = document.getElementById("chat-inner");
+    if (!inner) {
+        const container = document.getElementById("chat-container");
+        container.innerHTML = "";
+        inner = buildChatInner();
+        container.appendChild(inner);
+    }
+    return inner;
 }
 
 function renderMessage(content, type) {
-    const isWebReader = urlContext !== null;
-    const container = document.getElementById(isWebReader ? "wr-chat-container" : "chat-container");
+    const container = getMessageContainer();
 
     const div = document.createElement("div");
     div.className = `message ${type === "user" ? "user-message" : "system-message"}`;
 
     const avatar = document.createElement("div");
     avatar.className = "avatar";
-    avatar.textContent = type === "user" ? "👤" : "🧠";
+    avatar.textContent = type === "user" ? "👤" : "A";
 
     const body = document.createElement("div");
     body.className = "content";
 
     if (type === "user") {
-        // User text is always escaped — never interpreted as HTML.
         body.textContent = String(content ?? "");
     } else {
         body.innerHTML = renderMarkdown(content);
@@ -518,15 +631,14 @@ function renderMessage(content, type) {
 }
 
 function showLoading() {
-    const isWebReader = urlContext !== null;
-    const container = document.getElementById(isWebReader ? "wr-chat-container" : "chat-container");
+    const container = getMessageContainer();
     const id = `loading-${Date.now()}`;
     const div = document.createElement("div");
     div.id = id;
     div.className = "message system-message";
     div.innerHTML = `
-        <div class="avatar">🧠</div>
-        <div class="content" style="padding:14px 18px;">
+        <div class="avatar">A</div>
+        <div class="content" style="padding:8px 0;">
             <div class="typing-dots"><span></span><span></span><span></span></div>
         </div>`;
     container.appendChild(div);
@@ -538,19 +650,40 @@ function removeLoading(id) {
 }
 
 function scrollToBottom() {
-    const isWebReader = urlContext !== null;
-    const container = document.getElementById(isWebReader ? "wr-chat-container" : "chat-container");
+    const container = urlContext !== null
+        ? document.getElementById("wr-chat-container")
+        : document.getElementById("chat-container");
     container.scrollTop = container.scrollHeight;
 }
 
-// ========== GEMINI ==========
-async function generateGeminiResponse(userQuery) {
-    if (!model) {
-        throw new Error("API key missing. Set VITE_API_KEY in your environment.");
+// ========== PROVIDER CALL ==========
+async function generateResponse(userQuery) {
+    const req = buildRequest({
+        settings,
+        apiKey: settings.apiKey,
+        userQuery,
+        messages: chatMessages,
+        urlContext
+    });
+    const response = await fetch(req.url, {
+        method: "POST",
+        headers: req.headers,
+        body: JSON.stringify(req.body)
+    });
+    if (!response.ok) {
+        let detail = "";
+        try {
+            const errJson = await response.json();
+            detail = errJson?.error?.message || errJson?.message || JSON.stringify(errJson);
+        } catch {
+            detail = await response.text().catch(() => "");
+        }
+        const err = new Error(detail || `HTTP ${response.status}`);
+        err.status = response.status;
+        throw err;
     }
-    const prompt = buildPrompt({ userQuery, messages: chatMessages, urlContext });
-    const result = await model.generateContent(prompt);
-    return (await result.response).text();
+    const data = await response.json();
+    return parseResponse(settings.provider, data);
 }
 
 // ========== SEND ==========
@@ -560,36 +693,38 @@ async function handleSend() {
     const text = input.value.trim();
     if (!text) return;
 
+    if (!settings.apiKey) {
+        showToast("Pehle Settings me apni API key daalein");
+        openSettings();
+        return;
+    }
+
     stopSpeaking();
     isSending = true;
-    lastUserQuery = text;
     setSendingState(true);
+
+    // Remove welcome screen on first message
+    document.getElementById("welcome")?.remove();
 
     chatMessages.push({ type: "user", content: text, time: new Date().toISOString() });
     renderMessage(text, "user");
     input.value = "";
+    autoResizeInput();
 
     const loadingId = showLoading();
     scrollToBottom();
 
     try {
-        const response = await generateGeminiResponse(text);
+        const response = await generateResponse(text);
         removeLoading(loadingId);
         chatMessages.push({ type: "ai", content: response, time: new Date().toISOString() });
         renderMessage(response, "ai");
         if (currentUser) saveConversation();
         else saveLocalChat();
     } catch (error) {
-        console.error("Gemini Error:", error);
+        console.error("Provider Error:", error);
         removeLoading(loadingId);
-
-        let friendly = "Maaf kijiye, kuch masla aa gaya. Dobara try karein.";
-        const msg = String(error?.message || "");
-        if (msg.includes("429")) {
-            friendly = "Abhi bohat heavy traffic hai (Quota Exceeded). Thora wait karein aur phir try karein.";
-        } else if (msg.includes("400") || msg.includes("API key")) {
-            friendly = "API Key ka masla hai. Please key check karein.";
-        }
+        const friendly = friendlyError(error?.status || 0, error?.message || "");
         renderMessage(`**Error:** ${friendly}`, "ai");
     } finally {
         isSending = false;
@@ -603,6 +738,13 @@ function setSendingState(sending) {
     if (sendBtn) sendBtn.disabled = sending;
     const input = document.getElementById("user-input");
     if (input) input.disabled = sending;
+}
+
+function autoResizeInput() {
+    const input = document.getElementById("user-input");
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
 }
 
 // ========== EXPORT ==========
@@ -627,6 +769,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const isDark = loadTheme();
     updateThemeIcon(isDark);
     initVoiceInput();
+    applySettingsToUI();
 
     onAuthStateChanged(auth, (user) => {
         currentUser = user;
@@ -639,25 +782,28 @@ document.addEventListener("DOMContentLoaded", () => {
                 chatMessages = localMessages;
                 const container = document.getElementById("chat-container");
                 container.innerHTML = "";
-                addWelcomeMessage();
+                container.appendChild(buildChatInner());
                 localMessages.forEach((msg) => renderMessage(msg.content, msg.type));
             }
         }
     });
 
     document.getElementById("send-btn").addEventListener("click", handleSend);
-    document.getElementById("user-input").addEventListener("keydown", (e) => {
+    const input = document.getElementById("user-input");
+    input.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             handleSend();
         }
     });
+    input.addEventListener("input", autoResizeInput);
 
     document.getElementById("theme-toggle")?.addEventListener("click", toggleTheme);
     document.getElementById("google-signin-btn")?.addEventListener("click", signInWithGoogle);
     document.getElementById("logout-btn")?.addEventListener("click", logOut);
     document.getElementById("new-chat-btn")?.addEventListener("click", startNewChat);
     document.getElementById("menu-toggle")?.addEventListener("click", toggleSidebar);
+    document.getElementById("sidebar-close")?.addEventListener("click", closeSidebar);
     document.getElementById("sidebar-overlay")?.addEventListener("click", closeSidebar);
     document.getElementById("export-chat-btn")?.addEventListener("click", exportCurrentChat);
 
@@ -669,8 +815,20 @@ document.addEventListener("DOMContentLoaded", () => {
         isRecording ? stopRecording() : startRecording();
     });
 
-    document.getElementById("quick-suggestions")?.addEventListener("click", (e) => {
-        const chip = e.target.closest(".suggestion-chip");
+    document.getElementById("chat-search")?.addEventListener("input", renderConversationList);
+
+    document.getElementById("settings-btn")?.addEventListener("click", openSettings);
+    document.getElementById("model-pill")?.addEventListener("click", openSettings);
+    document.getElementById("settings-close")?.addEventListener("click", closeSettings);
+    document.getElementById("settings-modal")?.addEventListener("click", (e) => {
+        if (e.target.id === "settings-modal") closeSettings();
+    });
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeSettings();
+    });
+
+    document.getElementById("chat-container")?.addEventListener("click", (e) => {
+        const chip = e.target.closest(".suggestion-card");
         if (!chip) return;
         document.getElementById("user-input").value = chip.dataset.query;
         handleSend();
@@ -689,6 +847,5 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("clear-url-btn")?.addEventListener("click", closeWebReaderMode);
     document.getElementById("exit-web-reader")?.addEventListener("click", closeWebReaderMode);
 
-    initSidebarTabs();
-    document.getElementById("user-input").focus();
+    input.focus();
 });

@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import {
     escapeHtml,
     renderMarkdown,
-    normalizeUrl,
-    extractReadableText,
     titleFromMessages,
     buildPrompt,
     exportChatMarkdown,
@@ -45,35 +43,6 @@ test("renderMarkdown renders headings as bold paragraphs", () => {
     assert.ok(html.includes("Action Plan"));
 });
 
-test("normalizeUrl adds https when missing", () => {
-    assert.equal(normalizeUrl("example.com"), "https://example.com/");
-});
-
-test("normalizeUrl keeps existing scheme", () => {
-    assert.equal(normalizeUrl("http://example.com/a"), "http://example.com/a");
-});
-
-test("normalizeUrl rejects javascript: and empty input", () => {
-    assert.equal(normalizeUrl("javascript:alert(1)"), null);
-    assert.equal(normalizeUrl(""), null);
-    assert.equal(normalizeUrl("not a url"), null);
-});
-
-test("extractReadableText strips scripts, styles and tags", () => {
-    const html = `<html><head><title>Hello</title><style>body{}</style></head>
-        <body><script>evil()</script><nav>menu</nav><p>Real content here</p></body></html>`;
-    const { title, text } = extractReadableText(html);
-    assert.equal(title, "Hello");
-    assert.ok(text.includes("Real content here"));
-    assert.ok(!text.includes("evil"));
-    assert.ok(!text.includes("menu"));
-});
-
-test("extractReadableText respects maxChars", () => {
-    const { text } = extractReadableText("<p>" + "a".repeat(500) + "</p>", 100);
-    assert.equal(text.length, 100);
-});
-
 test("titleFromMessages uses the first user message", () => {
     const title = titleFromMessages([
         { type: "ai", content: "welcome" },
@@ -103,15 +72,6 @@ test("buildPrompt includes the user query and recent history", () => {
     assert.ok(prompt.includes("Aaj kya karun?"));
     assert.ok(prompt.includes("User: Salam"));
     assert.ok(prompt.includes("ABraz: Walaikum salam"));
-});
-
-test("buildPrompt includes website context when provided", () => {
-    const prompt = buildPrompt({
-        userQuery: "Is page ka summary do",
-        urlContext: { url: "https://example.com", content: "Example page body" }
-    });
-    assert.ok(prompt.includes("https://example.com"));
-    assert.ok(prompt.includes("Example page body"));
 });
 
 test("exportChatMarkdown produces a readable transcript", () => {

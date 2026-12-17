@@ -9,7 +9,7 @@
 ## Steps
 
 1. `npm install`
-2. `cp .env.example .env` and set `VITE_API_KEY`
+2. `cp .env.example .env` (optional — API keys are entered in the app's Settings, BYOK)
 3. `npm run dev` — opens on `http://localhost:5173`
 
 ## Firebase
@@ -30,6 +30,6 @@ service cloud.firestore {
 ## Tests and build
 
 ```bash
-npm test        # 18 unit tests
+npm test        # 38 unit tests
 npm run build   # production build into dist/
 ```

@@ -1,97 +1,62 @@
-# Ask ABraz 🧠
+# Ask ABraz 🧠 — Har Maslay Ka Hal
 
-**Har Maslay Ka Hal** — a Roman-Urdu AI assistant for Pakistani students and young builders. Ask it anything: coding, career, study, motivation. It answers in the language you actually think in, and it can read a website with you.
+A Gemini-style AI assistant for Pakistani students and youth, speaking Roman Urdu + English.
+**Bring your own API key (BYOK)** — pick Gemini, OpenRouter, Groq, OpenAI, Mistral, DeepSeek or any OpenAI-compatible endpoint. Your key stays in your browser.
 
-Built with **Vite**, the **Gemini API**, and **Firebase** (Google sign-in + Firestore chat history).
+**Live:** https://ask-abraz.vercel.app
 
----
+## Features
 
-## What it does
+- **Gemini-style UI** — collapsible sidebar, centered chat column, rounded composer, light/dark themes, mobile-first.
+- **BYOK multi-provider** — Settings ⚙️ → choose provider, paste key, pick model. Key saved in `localStorage` only; requests go straight from your browser to the provider.
+- **Chat history** — Google sign-in + Firestore sync, or local storage for guests. Search, open, delete chats.
+- **Web Reader** — load any URL and ask questions about its content.
+- **Voice input** (Web Speech API) and **text-to-speech**.
+- **Markdown rendering** — safe subset, all HTML escaped (XSS-safe).
+- **Export chat** as Markdown.
 
-- **Chat with streaming-style answers** in Roman Urdu + English, formatted as clean Markdown (headings, bullets, bold, inline code).
-- **Web Reader** — paste any URL and ask questions about that page. The app fetches the page, strips the noise, and answers from its content.
-- **Conversation history** — sign in with Google to sync chats to Firestore, or stay anonymous and keep your chat in local storage.
-- **Voice input** (Web Speech API, `ur-PK`) and **text-to-speech** on every answer.
-- **Copy / export** — copy any answer, or download the whole chat as a Markdown file.
-- **Dark mode** that follows your system preference and remembers your choice.
-- **Delete chats** from the sidebar, start a new chat any time.
-- **Mobile-first** layout with a slide-in sidebar.
+## Quick start
 
-## Screenshots
-
-> Add your own screenshots here once you take them — `docs/screenshots/chat.png`, `docs/screenshots/web-reader.png`.
-
-## Live demo
-
-https://ask-abraz.vercel.app
-
-## Tech stack
-
-| Layer | Choice |
-|---|---|
-| Build | Vite 5 |
-| UI | Vanilla JS + CSS (no framework) |
-| AI | Google Gemini (`@google/generative-ai`) |
-| Auth | Firebase Auth (Google popup) |
-| Database | Cloud Firestore (per-user `chats` subcollection) |
-| Tests | Node's built-in test runner (`node --test`) |
-
-## Project structure
-
-```
-ask_Abraz/
-├── index.html            # App shell
-├── script.js             # UI wiring, auth, Firestore, Gemini calls
-├── utils.js              # Pure helpers (markdown, URL, prompt, export) — unit tested
-├── style.css             # Base styles + themes
-├── style-additions.css   # Enhancement styles
-├── firebase-config.js    # Firebase init
-├── tests/utils.test.mjs  # 18 unit tests
-├── vercel.json           # Vercel build config
-└── docs/                 # Setup, usage, API notes
+```bash
+npm install
+cp .env.example .env
+npm run dev
 ```
 
-## Setup locally
-
-1. Install Node.js 18+.
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Copy the env file and add your Gemini key:
-   ```bash
-   cp .env.example .env
-   # then edit .env and set VITE_API_KEY
-   ```
-4. Run the dev server:
-   ```bash
-   npm run dev
-   ```
+Open the app, click **⚙️ Settings**, pick a provider and paste your API key. That's it.
 
 ## Scripts
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Start Vite dev server |
-| `npm run build` | Production build into `dist/` |
-| `npm run preview` | Preview the production build |
-| `npm test` | Run the unit tests (18 tests) |
+| `npm run dev` | Vite dev server |
+| `npm run build` | Production build to `dist/` |
+| `npm run preview` | Preview the build |
+| `npm test` | Run unit tests (Node test runner) |
 
-## Deploying to Vercel
+## Providers
 
-1. Push the repo to GitHub.
-2. Import it in Vercel.
-3. Add environment variables in **Project Settings → Environment Variables**:
-   - `VITE_API_KEY` — your Gemini API key
-   - `VITE_MODEL` — optional, defaults to `gemini-2.5-flash`
-4. Deploy. `vercel.json` already sets the framework, build command and output directory.
+| Provider | Key from | Notes |
+|---|---|---|
+| Google Gemini | aistudio.google.com/apikey | Free tier available |
+| OpenRouter | openrouter.ai/keys | 100+ models, one key |
+| Groq | console.groq.com/keys | Very fast, free tier |
+| OpenAI | platform.openai.com/api-keys | GPT models |
+| Mistral | console.mistral.ai/api-keys | Mistral models |
+| DeepSeek | platform.deepseek.com/api_keys | DeepSeek models |
+| Custom | your endpoint | Any OpenAI-compatible base URL |
 
 ## Security notes
 
-- **No API key is hardcoded in the source.** The Gemini key comes from `VITE_API_KEY` only.
-- Because this is a client-side app, the key is visible in the browser. **Restrict it** in Google AI Studio / Google Cloud Console to your domains (`localhost` and `ask-abraz.vercel.app`).
-- All model output and user input is **HTML-escaped** before rendering; Markdown is rendered from a small safe subset.
-- Firebase web config keys are public by design; lock down Firestore rules so each user can only read/write their own `users/{uid}/chats` documents.
+- No API keys are hardcoded in source. The old `VITE_API_KEY` env path is gone — BYOK replaces it.
+- All user/model text is HTML-escaped before rendering.
+- Keys live in `localStorage`; on a shared device use **Clear key** in Settings.
+
+## Docs
+
+- [docs/SETUP.md](docs/SETUP.md)
+- [docs/USAGE.md](docs/USAGE.md)
+- [docs/API.md](docs/API.md)
 
 ## License
 

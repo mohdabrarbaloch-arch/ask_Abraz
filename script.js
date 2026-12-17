@@ -15,8 +15,6 @@ import {
 import {
     escapeHtml,
     renderMarkdown,
-    normalizeUrl,
-    extractReadableText,
     titleFromMessages,
     exportChatMarkdown
 } from "./utils.js";
@@ -30,14 +28,15 @@ import {
     friendlyError,
     loadSettings,
     saveSettings,
-    maskKey
+    maskKey,
+    buildModelsRequest,
+    parseModelsResponse
 } from "./providers.js";
 
 // ========== STATE ==========
 let currentUser = null;
 let currentChatId = null;
 let chatMessages = [];
-let urlContext = null; // { url, content, title }
 let isSending = false;
 let settings = loadSettings(localStorage);
 
@@ -97,6 +96,50 @@ function openSettings() {
     providerSelect.onchange = syncProviderFields;
     syncProviderFields();
 
+    const modelsStatus = document.getElementById("models-status");
+    const fetchModelsBtn = document.getElementById("fetch-models-btn");
+    fetchModelsBtn.onclick = async () => {
+        const providerId = providerSelect.value;
+        const p = getProvider(providerId);
+        const key = keyInput.value.trim();
+        modelsStatus.textContent = "";
+        if (!key) {
+            modelsStatus.textContent = "Pehle API key daalein.";
+            return;
+        }
+        fetchModelsBtn.disabled = true;
+        fetchModelsBtn.textContent = "⏳ Fetching...";
+        try {
+            const req = buildModelsRequest({
+                settings: { provider: providerId, baseUrl: baseUrlInput.value.trim() },
+                apiKey: key
+            });
+            const res = await fetch(req.url, { headers: req.headers });
+            if (!res.ok) {
+                const detail = await res.text().catch(() => "");
+                throw Object.assign(new Error(detail || `HTTP ${res.status}`), { status: res.status });
+            }
+            const models = parseModelsResponse(providerId, await res.json());
+            if (models.length === 0) throw new Error("EMPTY_RESPONSE");
+            if (p.models?.length) {
+                modelSelect.innerHTML = models
+                    .map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`)
+                    .join("");
+                const current = modelSelect.value;
+                if (models.includes(current)) modelSelect.value = current;
+                else if (models.includes(p.defaultModel)) modelSelect.value = p.defaultModel;
+            } else {
+                modelCustom.value = models[0];
+            }
+            modelsStatus.textContent = `✅ ${models.length} models mile`;
+        } catch (err) {
+            modelsStatus.textContent = friendlyError(err?.status || 0, err?.message || "");
+        } finally {
+            fetchModelsBtn.disabled = false;
+            fetchModelsBtn.textContent = "↻ Fetch models from provider";
+        }
+    };
+
     document.getElementById("toggle-key-visibility").onclick = () => {
         const isPassword = keyInput.type === "password";
         keyInput.type = isPassword ? "text" : "password";
@@ -130,122 +173,6 @@ function openSettings() {
 
 function closeSettings() {
     document.getElementById("settings-modal").classList.add("hidden");
-}
-
-// ========== WEB READER ==========
-// Try our own serverless proxy first (no CORS limits), then public fallbacks.
-async function fetchReadable(url) {
-    const attempts = [
-        async () => {
-            const r = await fetch(`/api/read?url=${encodeURIComponent(url)}`);
-            if (!r.ok) throw new Error(`proxy ${r.status}`);
-            const data = await r.json();
-            return { title: data.title || "", text: data.text || "" };
-        },
-        async () => {
-            const r = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`);
-            if (!r.ok) throw new Error(`allorigins ${r.status}`);
-            return extractReadableText(await r.text(), 12000);
-        },
-        async () => {
-            const r = await fetch(`https://r.jina.ai/${url}`);
-            if (!r.ok) throw new Error(`jina ${r.status}`);
-            const raw = await r.text();
-            const titleMatch = raw.match(/^Title:\s*(.+)$/m);
-            return { title: titleMatch ? titleMatch[1].trim() : "", text: raw.slice(0, 12000) };
-        }
-    ];
-    let lastError;
-    for (const attempt of attempts) {
-        try {
-            const result = await attempt();
-            if (result.text && result.text.trim().length >= 60) return result;
-        } catch (err) {
-            lastError = err;
-        }
-    }
-    throw lastError || new Error("Fetch failed");
-}
-
-async function fetchWebsiteContent(rawUrl) {
-    const loadBtn = document.getElementById("load-url-btn");
-    const url = normalizeUrl(rawUrl);
-    if (!url) {
-        updateUrlStatus("Invalid URL — example: example.com", "error");
-        return null;
-    }
-
-    loadBtn.textContent = "⏳ Loading...";
-    loadBtn.disabled = true;
-    updateUrlStatus("Fetch ho raha hai...", "loading");
-
-    try {
-        const { title, text } = await fetchReadable(url);
-        if (!text || text.length < 60) throw new Error("No content found");
-
-        const host = new URL(url).hostname;
-        const siteTitle = title || host;
-        const favicon = `https://www.google.com/s2/favicons?domain=${host}&sz=64`;
-
-        applyWebReaderTheme(siteTitle, url, favicon);
-        urlContext = { url, content: text, title: siteTitle };
-
-        updateUrlStatus("✅ Loaded!", "success");
-        showToast("Website loaded!");
-
-        document.getElementById("chat-container").classList.add("hidden");
-        document.getElementById("web-reader-chat").classList.remove("hidden");
-
-        const wrContainer = document.getElementById("wr-chat-container");
-        wrContainer.innerHTML = "";
-        const welcome = document.createElement("div");
-        welcome.className = "message system-message";
-        welcome.innerHTML = `
-            <div class="avatar" style="background:#fff;padding:2px;">
-                <img src="${escapeHtml(favicon)}" alt="" style="width:100%;border-radius:4px;">
-            </div>
-            <div class="content">
-                <p><strong>${escapeHtml(siteTitle)}</strong> loaded! 🌐<br>
-                Is website ke baray mein kuch bhi pucho.</p>
-            </div>`;
-        wrContainer.appendChild(welcome);
-        closeSidebar();
-        return text;
-    } catch (error) {
-        console.error("Fetch error:", error);
-        updateUrlStatus("❌ Failed to load", "error");
-        return null;
-    } finally {
-        loadBtn.innerHTML = "🔗 Load Website";
-        loadBtn.disabled = false;
-    }
-}
-
-function applyWebReaderTheme(title, url, favicon) {
-    document.getElementById("wr-site-title").textContent = title;
-    document.getElementById("wr-site-url").textContent = new URL(url).hostname;
-    document.getElementById("wr-site-icon").src = favicon;
-
-    document.getElementById("loaded-site-info").classList.remove("hidden");
-    document.getElementById("site-name").textContent =
-        title.length > 20 ? `${title.slice(0, 20)}…` : title;
-    document.getElementById("site-favicon").src = favicon;
-}
-
-function closeWebReaderMode() {
-    urlContext = null;
-    document.getElementById("web-reader-chat").classList.add("hidden");
-    document.getElementById("chat-container").classList.remove("hidden");
-    document.getElementById("loaded-site-info").classList.add("hidden");
-    document.getElementById("url-input").value = "";
-    updateUrlStatus("", "");
-}
-
-function updateUrlStatus(message, type) {
-    const status = document.getElementById("url-status");
-    if (!status) return;
-    status.textContent = message;
-    status.className = `url-status ${message ? "show" : ""} ${type || ""}`.trim();
 }
 
 // ========== THEME ==========
@@ -579,7 +506,7 @@ function loadLocalChat() {
 // ========== SIDEBAR ==========
 function toggleSidebar() {
     const sidebar = document.getElementById("sidebar");
-    if (window.innerWidth <= 860) {
+    if (window.innerWidth <= 768) {
         sidebar.classList.toggle("open");
         document.getElementById("sidebar-overlay").classList.toggle("show");
     } else {
@@ -625,7 +552,6 @@ function buildChatInner() {
 }
 
 function getMessageContainer() {
-    if (urlContext !== null) return document.getElementById("wr-chat-container");
     let inner = document.getElementById("chat-inner");
     if (!inner) {
         const container = document.getElementById("chat-container");
@@ -702,9 +628,7 @@ function removeLoading(id) {
 }
 
 function scrollToBottom() {
-    const container = urlContext !== null
-        ? document.getElementById("wr-chat-container")
-        : document.getElementById("chat-container");
+    const container = document.getElementById("chat-container");
     container.scrollTop = container.scrollHeight;
 }
 
@@ -714,8 +638,7 @@ async function generateResponse(userQuery) {
         settings,
         apiKey: settings.apiKey,
         userQuery,
-        messages: chatMessages,
-        urlContext
+        messages: chatMessages
     });
     const response = await fetch(req.url, {
         method: "POST",
@@ -894,19 +817,6 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("user-input").value = chip.dataset.query;
         handleSend();
     });
-
-    document.getElementById("load-url-btn")?.addEventListener("click", () => {
-        const url = document.getElementById("url-input").value.trim();
-        if (url) fetchWebsiteContent(url);
-        else showToast("Please enter a URL");
-    });
-
-    document.getElementById("url-input")?.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") document.getElementById("load-url-btn").click();
-    });
-
-    document.getElementById("clear-url-btn")?.addEventListener("click", closeWebReaderMode);
-    document.getElementById("exit-web-reader")?.addEventListener("click", closeWebReaderMode);
 
     input.focus();
 });

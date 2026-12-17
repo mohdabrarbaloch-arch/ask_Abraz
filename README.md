@@ -45,6 +45,16 @@ Open the app, click **⚙️ Settings**, pick a provider and paste your API key.
 | DeepSeek | platform.deepseek.com/api_keys | DeepSeek models |
 | Custom | your endpoint | Any OpenAI-compatible base URL |
 
+## Google sign-in setup
+
+Google sign-in uses Firebase Auth. In the Firebase Console (project `ask-abraz`):
+
+1. **Authentication → Sign-in method → Google** must be **Enabled**.
+2. **Authentication → Settings → Authorized domains** must list the exact hostname you open the app on — e.g. `ask-abraz.vercel.app`. Vercel **preview** URLs (`ask-abraz-*.vercel.app`) and `www.` hostnames are different hostnames and must be added separately if you use them.
+3. In Google Cloud Console → APIs & Services → Credentials → the Web OAuth client, the authorized redirect URI must include `https://ask-abraz.firebaseapp.com/__/auth/handler`.
+
+If a hostname is missing, the app now shows the exact hostname in the error message.
+
 ## Security notes
 
 - No API keys are hardcoded in source. The old `VITE_API_KEY` env path is gone — BYOK replaces it.
@@ -58,5 +68,3 @@ Open the app, click **⚙️ Settings**, pick a provider and paste your API key.
 - [docs/API.md](docs/API.md)
 
 ## License
-
-MIT

@@ -61,48 +61,6 @@ export function renderMarkdown(text) {
     return out.join("");
 }
 
-/** Normalise a user-typed URL: add https:// when missing, reject non-http(s). */
-export function normalizeUrl(raw) {
-    const value = String(raw ?? "").trim();
-    if (!value) return null;
-    const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
-    try {
-        const url = new URL(candidate);
-        if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-        if (!url.hostname.includes(".")) return null;
-        return url.toString();
-    } catch {
-        return null;
-    }
-}
-
-/** Pull readable text out of an HTML string (used by the Web Reader). */
-export function extractReadableText(html, maxChars = 8000) {
-    const source = String(html ?? "");
-    const withoutNoise = source
-        .replace(/<script[\s\S]*?<\/script>/gi, " ")
-        .replace(/<style[\s\S]*?<\/style>/gi, " ")
-        .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
-        .replace(/<(nav|footer|header|aside|iframe)[\s\S]*?<\/\1>/gi, " ");
-    const titleMatch = source.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const title = titleMatch ? decodeEntities(titleMatch[1]).trim() : "";
-    const text = decodeEntities(withoutNoise.replace(/<[^>]+>/g, " "))
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, maxChars);
-    return { title, text };
-}
-
-function decodeEntities(s) {
-    return String(s)
-        .replace(/&nbsp;/g, " ")
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'");
-}
-
 /** Build a short conversation title from the first user message. */
 export function titleFromMessages(messages, maxLen = 48) {
     const first = (messages || []).find((m) => m && m.type === "user");
@@ -112,8 +70,8 @@ export function titleFromMessages(messages, maxLen = 48) {
     return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
 }
 
-/** Build the prompt sent to Gemini, including recent history and optional page context. */
-export function buildPrompt({ userQuery, messages = [], urlContext = null }) {
+/** Build the prompt sent to Gemini, including recent history. */
+export function buildPrompt({ userQuery, messages = [] }) {
     const recent = messages.slice(-6);
     let context = "";
     if (recent.length > 0) {
@@ -128,19 +86,6 @@ export function buildPrompt({ userQuery, messages = [], urlContext = null }) {
         context += "\n";
     }
 
-    let websiteContext = "";
-    if (urlContext && urlContext.content) {
-        websiteContext = `
-        IMPORTANT: The user has loaded a website. Answer based on this website's content.
-        Website URL: ${urlContext.url}
-        Website Content:
-        ---
-        ${String(urlContext.content).slice(0, 6000)}
-        ---
-        If the question is not related to the website, politely say the website mein ye information nahi hai.
-        `;
-    }
-
     return `You are "Ask ABraz", a helpful, friendly, and motivational AI assistant for Pakistani students and youth.
 Your persona:
 - You speak in "Roman Urdu" mixed with English.
@@ -148,7 +93,6 @@ Your persona:
 - You NEVER mention you are from Google. You are "Ask ABraz".
 - You remember previous context and refer to it naturally.
 
-${websiteContext}
 ${context}
 Current User Query: "${userQuery}"
 

@@ -18,6 +18,22 @@ import {
     titleFromMessages
 } from "./utils.js";
 import {
+    loadMemories,
+    addMemory,
+    deleteMemory,
+    clearMemories,
+    extractMemoryCandidates
+} from "./memory.js";
+import {
+    loadLocalChats,
+    upsertLocalChat,
+    deleteLocalChat,
+    getLocalChat,
+    newChatId,
+    setLastChatId,
+    getLastChatId
+} from "./chats.js";
+import {
     PROVIDERS,
     PROVIDER_IDS,
     getProvider,
@@ -38,9 +54,9 @@ let currentChatId = null;
 let chatMessages = [];
 let isSending = false;
 let settings = loadSettings(localStorage);
+let memories = loadMemories(localStorage);
 
 const THEME_KEY = "ask_abraz_theme";
-const LOCAL_CHAT_KEY = "ask_abraz_local_chat";
 
 // ========== SETTINGS / BYOK ==========
 function applySettingsToUI() {
@@ -172,6 +188,78 @@ function openSettings() {
 
 function closeSettings() {
     document.getElementById("settings-modal").classList.add("hidden");
+}
+
+// ========== MEMORY ==========
+function updateMemoryCount() {
+    const el = document.getElementById("memory-count");
+    if (el) el.textContent = String(memories.length);
+}
+
+function renderMemoryList() {
+    const list = document.getElementById("memory-list");
+    if (!list) return;
+    list.innerHTML = "";
+    if (memories.length === 0) {
+        list.innerHTML = '<div class="list-empty">Abhi koi memory nahi. Chat me baat karein ya upar se add karein.</div>';
+        return;
+    }
+    memories.forEach((m) => {
+        const row = document.createElement("div");
+        row.className = "memory-item";
+        const text = document.createElement("span");
+        text.className = "memory-text";
+        text.textContent = m.text;
+        const del = document.createElement("button");
+        del.className = "memory-del";
+        del.title = "Delete memory";
+        del.setAttribute("aria-label", "Delete memory");
+        del.textContent = "✕";
+        del.addEventListener("click", () => {
+            memories = deleteMemory(localStorage, m.id);
+            renderMemoryList();
+            updateMemoryCount();
+            showToast("Memory deleted");
+        });
+        row.append(text, del);
+        list.appendChild(row);
+    });
+}
+
+function openMemory() {
+    renderMemoryList();
+    document.getElementById("memory-modal")?.classList.remove("hidden");
+    document.getElementById("memory-input")?.focus();
+}
+
+function closeMemory() {
+    document.getElementById("memory-modal")?.classList.add("hidden");
+}
+
+function addMemoryFromInput() {
+    const input = document.getElementById("memory-input");
+    const text = input?.value.trim();
+    if (!text) return;
+    memories = addMemory(localStorage, text);
+    input.value = "";
+    renderMemoryList();
+    updateMemoryCount();
+    showToast("Memory added");
+}
+
+function rememberFromUserMessage(text) {
+    const candidates = extractMemoryCandidates(text);
+    if (candidates.length === 0) return;
+    let changed = false;
+    for (const c of candidates) {
+        const before = memories.length;
+        memories = addMemory(localStorage, c);
+        if (memories.length !== before) changed = true;
+    }
+    if (changed) {
+        updateMemoryCount();
+        if (!document.getElementById("memory-modal")?.classList.contains("hidden")) renderMemoryList();
+    }
 }
 
 // ========== THEME ==========
@@ -344,10 +432,24 @@ function updateAuthUI(user) {
     }
 }
 
-// ========== FIRESTORE ==========
+// ========== CHAT HISTORY (Firestore for signed-in, localStorage for guests) ==========
 async function saveConversation() {
-    if (!currentUser || chatMessages.length === 0) return;
+    if (chatMessages.length === 0) return;
     const title = titleFromMessages(chatMessages);
+
+    if (!currentUser) {
+        if (!currentChatId) currentChatId = newChatId();
+        upsertLocalChat(localStorage, {
+            id: currentChatId,
+            title,
+            messages: chatMessages,
+            updatedAt: new Date().toISOString()
+        });
+        setLastChatId(localStorage, currentChatId);
+        loadConversationList();
+        return;
+    }
+
     try {
         if (currentChatId) {
             await updateDoc(doc(db, "users", currentUser.uid, "chats", currentChatId), {
@@ -373,8 +475,15 @@ async function saveConversation() {
 let cachedConversations = [];
 
 async function loadConversationList() {
-    if (!currentUser) return;
     const list = document.getElementById("conversation-list");
+    if (!list) return;
+
+    if (!currentUser) {
+        cachedConversations = loadLocalChats(localStorage);
+        renderConversationList();
+        return;
+    }
+
     list.innerHTML = '<div class="list-empty">Loading...</div>';
 
     try {
@@ -413,7 +522,11 @@ function renderConversationList() {
                 data.title || "Chat",
                 () => loadConversation(data.id, data),
                 async () => {
-                    await deleteDoc(doc(db, "users", currentUser.uid, "chats", data.id));
+                    if (currentUser) {
+                        await deleteDoc(doc(db, "users", currentUser.uid, "chats", data.id));
+                    } else {
+                        deleteLocalChat(localStorage, data.id);
+                    }
                     if (currentChatId === data.id) startNewChat();
                     loadConversationList();
                     showToast("Chat deleted");
@@ -453,6 +566,7 @@ function buildConversationItem(id, title, onOpen, onDelete) {
 async function loadConversation(chatId, data) {
     currentChatId = chatId;
     chatMessages = data.messages || [];
+    if (!currentUser) setLastChatId(localStorage, chatId);
 
     const container = document.getElementById("chat-container");
     container.innerHTML = "";
@@ -468,6 +582,7 @@ async function loadConversation(chatId, data) {
 function startNewChat() {
     currentChatId = null;
     chatMessages = [];
+    if (!currentUser) setLastChatId(localStorage, null);
     const container = document.getElementById("chat-container");
     container.innerHTML = "";
     container.appendChild(buildWelcome());
@@ -476,19 +591,19 @@ function startNewChat() {
     showToast("New chat started!");
 }
 
-// ========== LOCAL STORAGE (anonymous users) ==========
-function saveLocalChat() {
-    if (currentUser) return;
-    localStorage.setItem(LOCAL_CHAT_KEY, JSON.stringify(chatMessages));
-}
-
-function loadLocalChat() {
-    try {
-        const saved = localStorage.getItem(LOCAL_CHAT_KEY);
-        return saved ? JSON.parse(saved) : [];
-    } catch {
-        return [];
-    }
+// ========== LOCAL CHAT RESTORE (anonymous users) ==========
+function restoreLastLocalChat() {
+    const lastId = getLastChatId(localStorage);
+    if (!lastId) return false;
+    const chat = getLocalChat(localStorage, lastId);
+    if (!chat) return false;
+    currentChatId = chat.id;
+    chatMessages = chat.messages || [];
+    const container = document.getElementById("chat-container");
+    container.innerHTML = "";
+    container.appendChild(buildChatInner());
+    chatMessages.forEach((msg) => renderMessage(msg.content, msg.type));
+    return true;
 }
 
 // ========== SIDEBAR ==========
@@ -626,7 +741,8 @@ async function generateResponse(userQuery) {
         settings,
         apiKey: settings.apiKey,
         userQuery,
-        messages: chatMessages
+        messages: chatMessages,
+        memories
     });
     const response = await fetch(req.url, {
         method: "POST",
@@ -669,6 +785,7 @@ async function handleSend() {
     // Remove welcome screen on first message
     document.getElementById("welcome")?.remove();
 
+    rememberFromUserMessage(text);
     chatMessages.push({ type: "user", content: text, time: new Date().toISOString() });
     renderMessage(text, "user");
     input.value = "";
@@ -682,8 +799,7 @@ async function handleSend() {
         removeLoading(loadingId);
         chatMessages.push({ type: "ai", content: response, time: new Date().toISOString() });
         renderMessage(response, "ai");
-        if (currentUser) saveConversation();
-        else saveLocalChat();
+        saveConversation();
     } catch (error) {
         console.error("Provider Error:", error);
         removeLoading(loadingId);
@@ -715,6 +831,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loadTheme();
     initVoiceInput();
     applySettingsToUI();
+    updateMemoryCount();
 
     getRedirectResult(auth)
         .then((result) => {
@@ -731,14 +848,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (user) {
             loadConversationList();
         } else {
-            const localMessages = loadLocalChat();
-            if (localMessages.length > 0) {
-                chatMessages = localMessages;
-                const container = document.getElementById("chat-container");
-                container.innerHTML = "";
-                container.appendChild(buildChatInner());
-                localMessages.forEach((msg) => renderMessage(msg.content, msg.type));
-            }
+            loadConversationList();
+            restoreLastLocalChat();
         }
     });
 
@@ -764,13 +875,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.getElementById("chat-search")?.addEventListener("input", renderConversationList);
 
+    document.getElementById("memory-btn")?.addEventListener("click", openMemory);
+    document.getElementById("memory-close")?.addEventListener("click", closeMemory);
+    document.getElementById("memory-done")?.addEventListener("click", closeMemory);
+    document.getElementById("memory-add-btn")?.addEventListener("click", addMemoryFromInput);
+    document.getElementById("memory-input")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            addMemoryFromInput();
+        }
+    });
+    document.getElementById("memory-clear")?.addEventListener("click", () => {
+        if (!confirm("Saari memories delete karein?")) return;
+        memories = clearMemories(localStorage);
+        renderMemoryList();
+        updateMemoryCount();
+        showToast("All memories cleared");
+    });
+    document.getElementById("memory-modal")?.addEventListener("click", (e) => {
+        if (e.target.id === "memory-modal") closeMemory();
+    });
+
     document.getElementById("model-pill")?.addEventListener("click", openSettings);
     document.getElementById("settings-close")?.addEventListener("click", closeSettings);
     document.getElementById("settings-modal")?.addEventListener("click", (e) => {
         if (e.target.id === "settings-modal") closeSettings();
     });
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeSettings();
+        if (e.key === "Escape") {
+            closeSettings();
+            closeMemory();
+        }
     });
 
     document.getElementById("chat-container")?.addEventListener("click", (e) => {
